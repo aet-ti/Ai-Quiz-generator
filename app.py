@@ -550,7 +550,8 @@ def friendly_error(e):
     if "429" in err or "rate_limit" in low or "rate limit" in low:
         return "⏳ Groq's free limit was reached. Wait a minute and try again, or use fewer questions / shorter notes."
     if "401" in err or "invalid_api_key" in low or "invalid api key" in low:
-        return "🔑 The Groq API key in your app secrets is invalid. Update it in Streamlit Cloud → Settings → Secrets."
+        print("[QuizCraft] Groq rejected the API key (401). Update GROQ_API_KEY in Settings → Secrets.")
+        return "🛸 Mission control can't connect right now. Please try again later or let your teacher know."
     if "model" in low and ("not found" in low or "decommission" in low or "does not exist" in low):
         return "🛰️ That AI engine isn't available on the free plan anymore. Pick another engine."
     if isinstance(e, json.JSONDecodeError):
@@ -937,9 +938,13 @@ def render_sidebar():
 def render_setup():
     api_key = secret("GROQ_API_KEY")
     if not api_key:
-        md("""<div class="glass" style="border-color:rgba(251,191,36,.6)">
-<b>🔐 AI key not configured.</b><br><span class="muted">The app owner must add <code>GROQ_API_KEY</code> in
-Streamlit Cloud → App settings → Secrets. The key is never stored in the code.</span></div>""")
+        # Owner-only hint goes to the server logs (Manage app → logs), never to students
+        print("[QuizCraft] GROQ_API_KEY is missing. Add it in Streamlit Cloud: app ⋮ → Settings → Secrets.")
+        md("""<div class="glass" style="text-align:center;padding:1.6rem;border-color:rgba(167,139,250,.5)">
+<div style="font-size:2.4rem">🛸</div>
+<div class="rank-title" style="font-size:1.4rem">Mission control is warming up</div>
+<div class="muted">Quizzes will be available shortly. Please check back in a little while or let your teacher know.</div>
+</div>""")
         st.write("")
 
     with st.container(key="panel_source"):
