@@ -19,12 +19,15 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Free-tier models on Groq (all are free with rate limits)
+# Models available on Groq's FREE plan (Dec 2026)
+# Free limits: ~30 requests/min, 1,000 requests/day, 8,000 tokens/min
 MODELS = {
-    "Llama 3.3 70B (best quality)": "llama-3.3-70b-versatile",
-    "GPT-OSS 120B (strong reasoning)": "openai/gpt-oss-120b",
-    "Llama 3.1 8B (fastest)": "llama-3.1-8b-instant",
+    "GPT-OSS 120B (best quality)": "openai/gpt-oss-120b",
+    "GPT-OSS 20B (fastest)": "openai/gpt-oss-20b",
+    "Qwen 3.8 27B (great for multilingual)": "qwen/qwen3.8-27b",
 }
+
+MAX_SOURCE_CHARS = 6000  # keeps each request inside the free 8K tokens/min limit
 
 # ──────────────────────────────────────────────────────────────
 # Custom CSS
@@ -244,7 +247,7 @@ Return ONLY valid JSON in this exact shape:
 
 def generate_quiz(api_key, model, source, n, difficulty, qtype, language, temperature):
     client = Groq(api_key=api_key)
-    resp = client.chat.completions.create(
+    params = dict(
         model=model,
         messages=[
             {
@@ -255,10 +258,20 @@ def generate_quiz(api_key, model, source, n, difficulty, qtype, language, temper
             {"role": "user", "content": build_prompt(source, n, difficulty, qtype, language)},
         ],
         temperature=temperature,
-        max_tokens=6000,
+        max_tokens=4000,
         response_format={"type": "json_object"},
     )
-    data = json.loads(resp.choices[0].message.content)
+    # GPT-OSS models "think" before answering; keep thinking short so tokens go to the quiz
+    if model.startswith("openai/gpt-oss"):
+        params["reasoning_effort"] = "low"
+
+    resp = client.chat.completions.create(**params)
+    content = resp.choices[0].message.content or ""
+    # Some models wrap output in <think> tags or code fences — strip to the JSON object
+    start, end = content.find("{"), content.rfind("}")
+    if start == -1 or end == -1:
+        raise json.JSONDecodeError("No JSON found", content, 0)
+    data = json.loads(content[start : end + 1])
 
     # Validate & clean
     clean = []
@@ -301,7 +314,7 @@ with st.sidebar:
     model_label = st.selectbox("Model", list(MODELS.keys()))
     difficulty = st.select_slider("Difficulty", ["Easy", "Medium", "Hard"], value="Medium")
     qtype = st.radio("Question type", ["Multiple Choice", "True / False", "Mixed"])
-    num_q = st.slider("Number of questions", 3, 20, 5)
+    num_q = st.slider("Number of questions", 3, 15, 5)
     language = st.selectbox(
         "Language", ["English", "Urdu", "Hindi", "Arabic", "Spanish", "French", "German"]
     )
@@ -312,7 +325,7 @@ with st.sidebar:
         reset_quiz()
         st.rerun()
 
-    st.caption("Powered by Groq ⚡")
+    st.caption("Powered by Groq ⚡ · free-tier models only")
 
 # ──────────────────────────────────────────────────────────────
 # Hero
@@ -355,9 +368,12 @@ with center:
             elif not source:
                 st.warning("Please enter a topic or paste some text.")
             else:
-                if len(source) > 15000:
-                    source = source[:15000]
-                    st.info("Text was long, so only the first 15,000 characters were used.")
+                if len(source) > MAX_SOURCE_CHARS:
+                    source = source[:MAX_SOURCE_CHARS]
+                    st.info(
+                        f"Text was long, so only the first {MAX_SOURCE_CHARS:,} characters "
+                        "were used (to stay within Groq's free limits)."
+                    )
                 with st.spinner("Crafting your quiz..."):
                     try:
                         quiz = generate_quiz(
@@ -380,7 +396,18 @@ with center:
                     except json.JSONDecodeError:
                         st.error("The AI response wasn't valid JSON. Please try again.")
                     except Exception as e:
-                        st.error(f"Something went wrong: {e}")
+                        err = str(e)
+                        if "429" in err or "rate_limit" in err.lower():
+                            st.error(
+                                "⏳ Groq free-tier limit reached. Wait a minute and try again, "
+                                "or use fewer questions / shorter text."
+                            )
+                        elif "401" in err or "invalid_api_key" in err.lower():
+                            st.error("🔑 Your Groq API key is invalid. Please check it.")
+                        elif "model" in err.lower() and ("not found" in err.lower() or "decommission" in err.lower()):
+                            st.error("This model isn't available on your plan anymore. Pick another model in the sidebar.")
+                        else:
+                            st.error(f"Something went wrong: {err}")
 
         # Feature strip
         st.write("")
